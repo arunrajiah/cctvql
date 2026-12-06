@@ -8,7 +8,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ---
 
 
-## [Unreleased]
+## [1.0.5] - 2026-12-06
+
+### Fixed
+- Docker image: the package is installed after the source is copied, so the container
+  no longer exits with `ModuleNotFoundError: No module named 'cctvql'` (#9).
 
 ### Added
 - MCP server (`cctvql mcp`) over Streamable HTTP, protocol 2025-11-25, so Alexa+ and other
