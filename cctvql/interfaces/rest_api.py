@@ -6,6 +6,7 @@ FastAPI-based HTTP server exposing cctvQL as a REST API.
 Endpoints:
   POST /query                  — Natural language query
   GET  /cameras                — List cameras
+  GET  /grid                   — Live camera grid UI
   POST /cameras/{id}/ptz       — PTZ camera control
   GET  /events                 — Get events (with filters)
   GET  /events/export          — Export events as CSV
@@ -675,6 +676,13 @@ async def root() -> HTMLResponse:
     """Serve the cctvQL Web UI."""
     index = Path(__file__).parent / "static" / "index.html"
     return HTMLResponse(content=index.read_text())
+
+
+@app.get("/grid", response_class=HTMLResponse)
+async def grid_ui() -> HTMLResponse:
+    """Serve the cctvQL Live Camera Grid UI."""
+    page = Path(__file__).parent / "static" / "grid.html"
+    return HTMLResponse(content=page.read_text())
 
 
 @app.get("/timeline", response_class=HTMLResponse)

@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>cctvQL — Live Camera Grid</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg-deep:       #0d0f12;
+      --bg-panel:      #141720;
+      --bg-surface:    #1c2030;
+      --bg-hover:      #232840;
+      --border:        #2a2f45;
+      --accent:        #3b82f6;
+      --accent-light:  #60a5fa;
+      --text-primary:  #e2e8f0;
+      --text-secondary:#94a3b8;
+      --text-muted:    #4b5568;
+      --green:         #22c55e;
+      --red:           #ef4444;
+      --amber:         #f59e0b;
+      --purple:        #a78bfa;
+      --radius:        8px;
+      --header-h:      52px;
+    }
+
+    html, body {
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+                   "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg-deep);
+      color: var(--text-primary);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    /* ---- Header ---- */
+    #topbar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: var(--header-h);
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      z-index: 100;
+      gap: 12px;
+    }
+
+    #topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .logo-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-decoration: none;
+      color: var(--text-primary);
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: .3px;
+    }
+    .logo-wrap svg { flex-shrink: 0; }
+    .logo-wrap span { color: var(--accent-light); }
+
+    #page-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      border-left: 1px solid var(--border);
+      padding-left: 12px;
+    }
+
+    #topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 12px;
+      border-radius: var(--radius);
+      cursor: pointer;
+      text-decoration: none;
+      transition: background .15s, color .15s, border-color .15s;
+    }
+    .nav-btn:hover { background: var(--bg-hover); color: var(--text-primary); border-color: var(--accent); }
+    .nav-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+    /* refresh interval selector */
+    #refresh-select {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-size: 12px;
+      padding: 5px 8px;
+      border-radius: var(--radius);
+      cursor: pointer;
+    }
+    #refresh-select:focus { outline: none; border-color: var(--accent); }
+
+    /* live dot */
+    #live-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      animation: pulse 2s ease-in-out infinite;
+      flex-shrink: 0;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: .35; }
+    }
+
+    /* ---- Grid container ---- */
+    #grid-wrap {
+      margin-top: var(--header-h);
+      padding: 16px;
+      min-height: calc(100vh - var(--header-h));
+    }
+
+    #camera-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 12px;
+    }
+
+    /* ---- Camera tile ---- */
+    .cam-tile {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: border-color .2s;
+      cursor: pointer;
+    }
+    .cam-tile:hover { border-color: var(--accent); }
+    .cam-tile.status-offline  { border-color: var(--red); }
+    .cam-tile.status-black_feed  { border-color: var(--red); }
+    .cam-tile.status-frozen_feed { border-color: var(--amber); }
+    .cam-tile.status-degraded    { border-color: var(--amber); }
+
+    /* snapshot area */
+    .cam-snapshot {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #000;
+      overflow: hidden;
+    }
+
+    .cam-snapshot img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: opacity .3s;
+    }
+
+    .cam-snapshot img.loading { opacity: .4; }
+
+    /* overlay shown when no snapshot */
+    .cam-no-snap {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+    .cam-no-snap svg { opacity: .3; }
+
+    /* issue overlay (black / frozen) */
+    .cam-issue-overlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      pointer-events: none;
+    }
+    .cam-tile.status-black_feed  .cam-issue-overlay,
+    .cam-tile.status-frozen_feed .cam-issue-overlay,
+    .cam-tile.status-offline     .cam-issue-overlay { display: flex; }
+
+    .cam-tile.status-black_feed  .cam-issue-overlay { background: rgba(0,0,0,.75); color: var(--red); }
+    .cam-tile.status-frozen_feed .cam-issue-overlay { background: rgba(0,0,0,.55); color: var(--amber); }
+    .cam-tile.status-offline     .cam-issue-overlay { background: rgba(0,0,0,.75); color: var(--red); }
+
+    /* info bar */
+    .cam-info {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      gap: 8px;
+      min-height: 36px;
+    }
+
+    .cam-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .cam-loc {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .cam-badge {
+      flex-shrink: 0;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .badge-online   { background: rgba(34,197,94,.15);  color: var(--green); }
+    .badge-offline  { background: rgba(239,68,68,.15);  color: var(--red); }
+    .badge-black_feed  { background: rgba(239,68,68,.15);  color: var(--red); }
+    .badge-frozen_feed { background: rgba(245,158,11,.15); color: var(--amber); }
+    .badge-degraded    { background: rgba(245,158,11,.15); color: var(--amber); }
+    .badge-unknown  { background: rgba(148,163,184,.1); color: var(--text-muted); }
+
+    /* spinner */
+    .cam-spinner {
+      position: absolute;
+      bottom: 6px; right: 6px;
+      width: 14px; height: 14px;
+      border: 2px solid rgba(255,255,255,.15);
+      border-top-color: var(--accent-light);
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+      display: none;
+    }
+    .cam-tile.refreshing .cam-spinner { display: block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ---- Empty / error state ---- */
+    #empty-state {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      min-height: 300px;
+      color: var(--text-muted);
+      text-align: center;
+    }
+    #empty-state.visible { display: flex; }
+
+    /* ---- Lightbox ---- */
+    #lightbox {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,.85);
+      z-index: 999;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      cursor: zoom-out;
+    }
+    #lightbox.open { display: flex; }
+    #lightbox img {
+      max-width: 100%;
+      max-height: 85vh;
+      object-fit: contain;
+      border-radius: var(--radius);
+      box-shadow: 0 8px 48px rgba(0,0,0,.8);
+    }
+    #lightbox-label {
+      margin-top: 12px;
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 500;
+    }
+    #lightbox-close {
+      position: absolute;
+      top: 16px; right: 20px;
+      font-size: 24px;
+      color: var(--text-secondary);
+      cursor: pointer;
+      background: none;
+      border: none;
+      line-height: 1;
+    }
+    #lightbox-close:hover { color: #fff; }
+
+    /* ---- Responsive ---- */
+    @media (max-width: 600px) {
+      #camera-grid { grid-template-columns: 1fr; }
+      #page-title { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+<header id="topbar">
+  <div id="topbar-left">
+    <a class="logo-wrap" href="/">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="white">
+        <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/>
+      </svg>
+      cctv<span>QL</span>
+    </a>
+    <span id="page-title">Live Grid</span>
+  </div>
+
+  <div id="topbar-right">
+    <div id="live-dot" title="Auto-refreshing"></div>
+
+    <label for="refresh-select" style="font-size:12px;color:var(--text-muted);">Refresh</label>
+    <select id="refresh-select">
+      <option value="5">5 s</option>
+      <option value="10" selected>10 s</option>
+      <option value="30">30 s</option>
+      <option value="60">60 s</option>
+      <option value="0">Off</option>
+    </select>
+
+    <a href="/timeline" class="nav-btn">
+      <svg viewBox="0 0 24 24" fill="currentColor" width="13" height="13">
+        <path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/>
+      </svg>
+      Timeline
+    </a>
+
+    <a href="/" class="nav-btn">
+      <svg viewBox="0 0 24 24" fill="currentColor" width="13" height="13">
+        <path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/>
+      </svg>
+      Chat
+    </a>
+  </div>
+</header>
+
+<div id="grid-wrap">
+  <div id="camera-grid"></div>
+  <div id="empty-state">
+    <svg viewBox="0 0 24 24" width="48" height="48" fill="currentColor" style="opacity:.2">
+      <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/>
+    </svg>
+    <div id="empty-msg">Loading cameras…</div>
+  </div>
+</div>
+
+<!-- Lightbox -->
+<div id="lightbox">
+  <button id="lightbox-close" aria-label="Close">✕</button>
+  <img id="lightbox-img" src="" alt="" />
+  <div id="lightbox-label"></div>
+</div>
+
+<script>
+  // -------------------------------------------------------------------------
+  // State
+  // -------------------------------------------------------------------------
+  let cameras = [];           // [{id, name, location, snapshot_url, …}]
+  let health  = {};           // {camera_name: {status, last_good_snapshot_url, …}}
+  let refreshTimer = null;
+  let refreshInterval = 10;   // seconds
+
+  const grid      = document.getElementById('camera-grid');
+  const empty     = document.getElementById('empty-state');
+  const emptyMsg  = document.getElementById('empty-msg');
+  const refreshSel = document.getElementById('refresh-select');
+  const lightbox  = document.getElementById('lightbox');
+  const lbImg     = document.getElementById('lightbox-img');
+  const lbLabel   = document.getElementById('lightbox-label');
+
+  // -------------------------------------------------------------------------
+  // API helpers
+  // -------------------------------------------------------------------------
+  async function apiFetch(path) {
+    const res = await fetch(path);
+    if (!res.ok) throw new Error(`${path} → ${res.status}`);
+    return res.json();
+  }
+
+  // -------------------------------------------------------------------------
+  // Build / refresh the grid
+  // -------------------------------------------------------------------------
+  async function loadCameras() {
+    try {
+      cameras = await apiFetch('/cameras');
+    } catch (e) {
+      emptyMsg.textContent = 'Could not reach the cctvQL server.';
+      empty.classList.add('visible');
+      return;
+    }
+
+    if (!cameras.length) {
+      emptyMsg.textContent = 'No cameras found. Configure an adapter to get started.';
+      empty.classList.add('visible');
+      return;
+    }
+
+    empty.classList.remove('visible');
+    renderGrid();
+    await refreshSnapshots();
+  }
+
+  async function fetchHealth() {
+    try {
+      const list = await apiFetch('/health/cameras');
+      health = {};
+      list.forEach(h => { health[h.camera_name] = h; });
+    } catch (_) { /* health is best-effort */ }
+  }
+
+  function statusLabel(cam) {
+    const h = health[cam.name];
+    return h ? h.status : 'unknown';
+  }
+
+  function badgeClass(status) {
+    return 'badge-' + (status || 'unknown');
+  }
+
+  function statusText(status) {
+    const map = {
+      online:      'Online',
+      offline:     'Offline',
+      degraded:    'Degraded',
+      black_feed:  'Black Feed',
+      frozen_feed: 'Frozen',
+      unknown:     'Unknown',
+    };
+    return map[status] || status;
+  }
+
+  function issueIcon(status) {
+    if (status === 'offline')
+      return `<svg viewBox="0 0 24 24" fill="currentColor" width="32" height="32">
+        <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
+      </svg><span>Unreachable</span>`;
+    if (status === 'black_feed')
+      return `<svg viewBox="0 0 24 24" fill="currentColor" width="32" height="32">
+        <path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zm0 8c-1.65 0-3-1.35-3-3s1.35-3 3-3 3 1.35 3 3-1.35 3-3 3zM2.81 2.81L1.39 4.22l2.27 2.27C2.61 7.74 2 9.8 2 12c0 5.52 4.48 10 10 10 2.2 0 4.26-.61 6.01-1.66l2.27 2.27 1.41-1.41L2.81 2.81zM12 20c-4.41 0-8-3.59-8-8 0-1.48.41-2.86 1.12-4.06l10.94 10.94C14.86 19.59 13.48 20 12 20zm7.74-3.76l-1.42-1.42C19.03 13.6 20 11.91 20 10c0-1.84-.82-3.49-2.11-4.6L19.3 4c1.57 1.4 2.7 3.32 2.7 5.5 0 1.65-.45 3.19-1.26 4.74z"/>
+      </svg><span>Black Feed</span>`;
+    if (status === 'frozen_feed')
+      return `<svg viewBox="0 0 24 24" fill="currentColor" width="32" height="32">
+        <path d="M22 11h-4.17l3.24-3.24-1.41-1.42L15 11h-2V9l4.66-4.66-1.42-1.41L13 6.17V2h-2v4.17L7.76 2.93 6.34 4.34 11 9v2H9L4.34 6.34 2.93 7.76 6.17 11H2v2h4.17l-3.24 3.24 1.41 1.42L9 13h2v2l-4.66 4.66 1.42 1.41L11 17.83V22h2v-4.17l3.24 3.24 1.42-1.41L13 15v-2h2l4.66 4.66 1.41-1.42L17.83 13H22z"/>
+      </svg><span>Frozen</span>`;
+    return '';
+  }
+
+  // -------------------------------------------------------------------------
+  // Render tiles (called once; snapshots updated in-place)
+  // -------------------------------------------------------------------------
+  function renderGrid() {
+    grid.innerHTML = '';
+    cameras.forEach(cam => {
+      const tile = document.createElement('div');
+      tile.className = 'cam-tile';
+      tile.dataset.id   = cam.id;
+      tile.dataset.name = cam.name;
+      tile.innerHTML = `
+        <div class="cam-snapshot">
+          <img data-name="${escHtml(cam.name)}" alt="${escHtml(cam.name)}" />
+          <div class="cam-no-snap">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="32" height="32">
+              <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/>
+            </svg>
+            <span>No snapshot</span>
+          </div>
+          <div class="cam-issue-overlay"></div>
+          <div class="cam-spinner"></div>
+        </div>
+        <div class="cam-info">
+          <div>
+            <div class="cam-name">${escHtml(cam.name)}</div>
+            ${cam.location ? `<div class="cam-loc">${escHtml(cam.location)}</div>` : ''}
+          </div>
+          <span class="cam-badge badge-unknown">Unknown</span>
+        </div>`;
+
+      tile.addEventListener('click', () => openLightbox(cam, tile));
+      grid.appendChild(tile);
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Refresh snapshots + health badges
+  // -------------------------------------------------------------------------
+  async function refreshSnapshots() {
+    await fetchHealth();
+
+    cameras.forEach(cam => {
+      const tile = grid.querySelector(`[data-id="${CSS.escape(cam.id)}"]`);
+      if (!tile) return;
+
+      const status  = statusLabel(cam);
+      const h       = health[cam.name] || {};
+      const snapUrl = cam.snapshot_url || h.last_good_snapshot_url;
+
+      // Status tile class
+      tile.className = `cam-tile status-${status}`;
+
+      // Badge
+      const badge = tile.querySelector('.cam-badge');
+      badge.className = `cam-badge ${badgeClass(status)}`;
+      badge.textContent = statusText(status);
+
+      // Issue overlay text
+      const overlay = tile.querySelector('.cam-issue-overlay');
+      overlay.innerHTML = issueIcon(status);
+
+      // Snapshot
+      const img    = tile.querySelector('img');
+      const noSnap = tile.querySelector('.cam-no-snap');
+
+      if (snapUrl) {
+        noSnap.style.display = 'none';
+        tile.classList.add('refreshing');
+        img.classList.add('loading');
+
+        // Cache-bust so the browser actually re-fetches
+        const url = snapUrl + (snapUrl.includes('?') ? '&' : '?') + '_t=' + Date.now();
+        const tmp = new Image();
+        tmp.onload = () => {
+          img.src = url;
+          img.classList.remove('loading');
+          tile.classList.remove('refreshing');
+          tile.dataset.snapUrl = url;
+        };
+        tmp.onerror = () => {
+          img.classList.remove('loading');
+          tile.classList.remove('refreshing');
+        };
+        tmp.src = url;
+      } else {
+        noSnap.style.display = '';
+      }
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Lightbox
+  // -------------------------------------------------------------------------
+  function openLightbox(cam, tile) {
+    const url = tile.dataset.snapUrl || cam.snapshot_url;
+    if (!url) return;
+    lbImg.src = url;
+    lbLabel.textContent = cam.name + (cam.location ? ' — ' + cam.location : '');
+    lightbox.classList.add('open');
+  }
+
+  lightbox.addEventListener('click', e => {
+    if (e.target === lightbox || e.target.id === 'lightbox-close') {
+      lightbox.classList.remove('open');
+    }
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') lightbox.classList.remove('open');
+  });
+
+  // -------------------------------------------------------------------------
+  // Auto-refresh timer
+  // -------------------------------------------------------------------------
+  function startTimer() {
+    stopTimer();
+    if (refreshInterval <= 0) return;
+    refreshTimer = setInterval(refreshSnapshots, refreshInterval * 1000);
+  }
+
+  function stopTimer() {
+    if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+  }
+
+  refreshSel.addEventListener('change', () => {
+    refreshInterval = parseInt(refreshSel.value, 10);
+    startTimer();
+  });
+
+  // -------------------------------------------------------------------------
+  // Utilities
+  // -------------------------------------------------------------------------
+  function escHtml(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  // -------------------------------------------------------------------------
+  // Boot
+  // -------------------------------------------------------------------------
+  (async () => {
+    await loadCameras();
+    startTimer();
+  })();
+</script>
+</body>
+</html>
