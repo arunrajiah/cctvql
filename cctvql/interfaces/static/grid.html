@@ -349,6 +349,106 @@
     }
     #lb-close:hover { color: #fff; }
 
+    /* ───────── Storage panel ───────── */
+    #storage-section {
+      margin-top: 20px;
+      border-top: 1px solid var(--border);
+      padding-top: 16px;
+    }
+
+    #storage-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+
+    #storage-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 10px;
+    }
+
+    .stor-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+    }
+
+    .stor-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .stor-adapter {
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 6px;
+    }
+
+    /* disk bar */
+    .stor-bar-wrap {
+      background: var(--surface);
+      border-radius: 999px;
+      height: 6px;
+      overflow: hidden;
+      margin-bottom: 8px;
+    }
+    .stor-bar {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width .4s;
+    }
+    .stor-bar.warn  { background: var(--amber); }
+    .stor-bar.crit  { background: var(--red); }
+
+    .stor-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .stor-row span:last-child { color: var(--text); font-weight: 500; }
+
+    .stor-retention {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .stor-days {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--text);
+      line-height: 1;
+    }
+    .stor-days-label { font-size: 10px; color: var(--muted); margin-top: 2px; }
+
+    .stor-error {
+      font-size: 12px;
+      color: var(--muted);
+      font-style: italic;
+    }
+
     /* ───────── Responsive ───────── */
     @media (max-width: 700px) {
       #grid { grid-template-columns: 1fr !important; }
@@ -412,6 +512,12 @@
 
 <div id="wrap">
   <div id="grid"></div>
+
+  <div id="storage-section" style="display:none">
+    <div id="storage-label">Storage &amp; Retention</div>
+    <div id="storage-cards"></div>
+  </div>
+
   <div id="empty">
     <svg viewBox="0 0 24 24" width="56" height="56" fill="currentColor">
       <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/>
@@ -495,7 +601,7 @@
     empty.classList.remove('show');
     stTotal.textContent = `${cameras.length} camera${cameras.length !== 1 ? 's' : ''}`;
     buildTiles();
-    await refresh();
+    await Promise.all([refresh(), loadStorage()]);
     restartTimer();
   }
 
@@ -593,6 +699,66 @@
 
     const now = new Date();
     stUpdated.textContent = `Updated ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+  }
+
+  // ── Storage summary ────────────────────────────────────────────────────────
+  async function loadStorage() {
+    let items = [];
+    try { items = await get('/storage'); } catch { return; }
+    if (!items.length) return;
+
+    const section = document.getElementById('storage-section');
+    const cards   = document.getElementById('storage-cards');
+    cards.innerHTML = '';
+
+    items.forEach(item => {
+      const card = document.createElement('div');
+      card.className = 'stor-card';
+
+      if (item.error) {
+        card.innerHTML = `
+          <div class="stor-name">
+            ${esc(item.adapter)}
+            <span class="stor-adapter">${esc(item.adapter)}</span>
+          </div>
+          <div class="stor-error">${esc(item.error)}</div>`;
+        cards.appendChild(card);
+        return;
+      }
+
+      const pct  = item.storage_used_pct ?? 0;
+      const barCls = pct >= 90 ? 'stor-bar crit' : pct >= 75 ? 'stor-bar warn' : 'stor-bar';
+
+      let retHtml = '';
+      if (item.retention_days != null) {
+        retHtml = `
+          <div class="stor-retention">
+            <span>Footage retained</span>
+            <div style="text-align:right">
+              <div class="stor-days">${item.retention_days}</div>
+              <div class="stor-days-label">days</div>
+            </div>
+          </div>`;
+      }
+
+      card.innerHTML = `
+        <div class="stor-name">
+          ${esc(item.system_name || item.adapter)}
+          <span class="stor-adapter">${esc(item.adapter)}</span>
+        </div>
+        ${item.storage_total_bytes ? `
+        <div class="stor-bar-wrap">
+          <div class="${barCls}" style="width:${Math.min(100, pct)}%"></div>
+        </div>
+        <div class="stor-row"><span>Used</span><span>${esc(item.storage_used_human ?? '—')}</span></div>
+        <div class="stor-row"><span>Free</span><span>${esc(item.storage_free_human ?? '—')}</span></div>
+        <div class="stor-row"><span>Total</span><span>${esc(item.storage_total_human ?? '—')}</span></div>
+        ` : '<div class="stor-error">Storage data unavailable</div>'}
+        ${retHtml}`;
+      cards.appendChild(card);
+    });
+
+    section.style.display = '';
   }
 
   // ── Timer ──────────────────────────────────────────────────────────────────

@@ -172,6 +172,8 @@ class SystemInfo:
     uptime_seconds: int | None = None
     storage_used_bytes: int | None = None
     storage_total_bytes: int | None = None
+    storage_free_bytes: int | None = None
+    retention_days: int | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
 

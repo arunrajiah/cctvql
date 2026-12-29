@@ -7,6 +7,7 @@ Endpoints:
   POST /query                  — Natural language query
   GET  /cameras                — List cameras
   GET  /grid                   — Live camera grid UI
+  GET  /storage                — Storage and retention summary across adapters
   POST /cameras/{id}/ptz       — PTZ camera control
   GET  /events                 — Get events (with filters)
   GET  /events/export          — Export events as CSV
@@ -951,6 +952,66 @@ async def health() -> HealthResponse:
         adapter_ok=adapter_ok,
         llm_ok=llm_ok,
     )
+
+
+@app.get("/storage")
+async def storage_summary() -> list[dict[str, Any]]:
+    """
+    Return storage and retention summary across all registered adapters.
+
+    Each entry contains adapter name, system name, disk usage (bytes + human),
+    and retention_days where the adapter can determine it.
+    """
+    from cctvql.adapters.base import AdapterRegistry
+
+    def _human(b: int | None) -> str | None:
+        if b is None:
+            return None
+        for unit in ("B", "KB", "MB", "GB", "TB"):
+            if b < 1024:
+                return f"{b:.1f} {unit}"
+            b //= 1024  # type: ignore[assignment]
+        return f"{b:.1f} PB"
+
+    adapters = {}
+    try:
+        if hasattr(AdapterRegistry, "_adapters"):
+            adapters = dict(AdapterRegistry._adapters)
+    except Exception:
+        pass
+
+    results = []
+    for adapter_name, adapter in adapters.items():
+        try:
+            info = await adapter.get_system_info()
+        except Exception:
+            info = None
+
+        entry: dict[str, Any] = {"adapter": adapter_name}
+        if info:
+            used  = info.storage_used_bytes
+            total = info.storage_total_bytes
+            free  = info.storage_free_bytes
+            if free is None and used is not None and total is not None:
+                free = total - used
+            pct = round(used / total * 100, 1) if used and total else None
+            entry.update({
+                "system_name":         info.system_name,
+                "camera_count":        info.camera_count,
+                "storage_used_bytes":  used,
+                "storage_total_bytes": total,
+                "storage_free_bytes":  free,
+                "storage_used_human":  _human(used),
+                "storage_total_human": _human(total),
+                "storage_free_human":  _human(free),
+                "storage_used_pct":    pct,
+                "retention_days":      info.retention_days,
+            })
+        else:
+            entry["error"] = "Could not retrieve system info"
+        results.append(entry)
+
+    return results
 
 
 @app.get("/health/cameras")

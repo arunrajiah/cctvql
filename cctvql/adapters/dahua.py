@@ -364,7 +364,7 @@ class DahuaAdapter(BaseAdapter):
 
     async def get_system_info(self) -> SystemInfo | None:
         """
-        Aggregate device type and firmware version from magicBox.cgi.
+        Aggregate device type, firmware, storage usage, and oldest recording from Dahua CGI.
         """
         try:
             r_type = await self._client.get(
@@ -384,10 +384,87 @@ class DahuaAdapter(BaseAdapter):
             device_type = type_data.get("type") or type_data.get("table.DeviceType") or "Dahua NVR"
             firmware = ver_data.get("version") or ver_data.get("table.SoftwareVersion") or None
 
+            storage_used: int | None = None
+            storage_total: int | None = None
+            storage_free: int | None = None
+
+            # Storage — storageInfo.cgi?action=list
+            try:
+                r_stor = await self._client.get(
+                    f"{self.base_url}/cgi-bin/storageInfo.cgi",
+                    params={"action": "list"},
+                )
+                r_stor.raise_for_status()
+                stor = _parse_dahua(r_stor.text)
+                # Fields: table.HDD[N].StoragePoint, .Capacity (MB), .FreeSpace (MB)
+                total_mb = free_mb = 0
+                i = 0
+                while True:
+                    cap  = stor.get(f"table.HDD[{i}].Capacity")
+                    free = stor.get(f"table.HDD[{i}].FreeSpace")
+                    if cap is None:
+                        break
+                    try:
+                        total_mb += int(cap)
+                        free_mb  += int(free or 0)
+                    except ValueError:
+                        pass
+                    i += 1
+                if total_mb > 0:
+                    storage_total = total_mb * 1024 * 1024
+                    storage_free  = free_mb  * 1024 * 1024
+                    storage_used  = storage_total - storage_free
+            except Exception:
+                pass
+
+            # Oldest recording — mediaFileFind to estimate retention days
+            retention_days: int | None = None
+            try:
+                from datetime import datetime, timezone
+
+                r_find = await self._client.get(
+                    f"{self.base_url}/cgi-bin/mediaFileFind.cgi",
+                    params={
+                        "action": "startFind",
+                        "condition.Channel": "1",
+                        "condition.StartTime": "2000-01-01 00:00:00",
+                        "condition.EndTime": "2099-01-01 00:00:00",
+                        "condition.Types[0]": "dav",
+                        "condition.Order": "Ascent",
+                    },
+                )
+                if r_find.status_code == 200:
+                    find_data = _parse_dahua(r_find.text)
+                    token = find_data.get("object")
+                    if token:
+                        r_next = await self._client.get(
+                            f"{self.base_url}/cgi-bin/mediaFileFind.cgi",
+                            params={"action": "doFind", "object": token, "count": "1"},
+                        )
+                        result = _parse_dahua(r_next.text)
+                        start_str = result.get("items[0].StartTime")
+                        if start_str:
+                            oldest = datetime.strptime(start_str, "%Y-%m-%d %H:%M:%S").replace(
+                                tzinfo=timezone.utc
+                            )
+                            now = datetime.now(timezone.utc)
+                            retention_days = max(0, (now - oldest).days)
+                        # Clean up the find session (best-effort)
+                        await self._client.get(
+                            f"{self.base_url}/cgi-bin/mediaFileFind.cgi",
+                            params={"action": "destroy", "object": token},
+                        )
+            except Exception:
+                pass
+
             return SystemInfo(
                 system_name=device_type,
                 version=firmware,
                 camera_count=self.channel_count,
+                storage_used_bytes=storage_used,
+                storage_total_bytes=storage_total,
+                storage_free_bytes=storage_free,
+                retention_days=retention_days,
                 metadata={
                     "host": self.base_url,
                     "device_type": device_type,

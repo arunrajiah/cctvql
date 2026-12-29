@@ -357,8 +357,7 @@ class HikvisionAdapter(BaseAdapter):
 
     async def get_system_info(self) -> SystemInfo | None:
         """
-        Retrieve device info from /ISAPI/System/deviceInfo and
-        system status from /ISAPI/System/status.
+        Retrieve device info, storage volumes, and oldest recording date from ISAPI.
         """
         try:
             r_info = await self._client.get(f"{self.host}/ISAPI/System/deviceInfo")
@@ -369,14 +368,83 @@ class HikvisionAdapter(BaseAdapter):
             firmware = _findtext(root_info, "firmwareVersion")
             device_name = _findtext(root_info, "deviceName") or "Hikvision NVR"
 
-            # System status — optional, may not be present on all models
             uptime: int | None = None
+            storage_used: int | None = None
+            storage_total: int | None = None
+            storage_free: int | None = None
+
+            # Storage volumes — /ISAPI/ContentMgmt/storage/volumes
             try:
-                r_status = await self._client.get(f"{self.host}/ISAPI/System/status")
-                r_status.raise_for_status()
-                root_status = ET.fromstring(r_status.text)
-                _findtext(root_status, "currentDeviceTime")
-                # uptime is not always directly available; skip for now
+                r_vols = await self._client.get(
+                    f"{self.host}/ISAPI/ContentMgmt/storage/volumes"
+                )
+                r_vols.raise_for_status()
+                root_vols = ET.fromstring(r_vols.text)
+                used_sum = total_sum = 0
+                for vol in root_vols.iter():
+                    if vol.tag.endswith("capacity"):
+                        try:
+                            total_sum += int(vol.text or 0)
+                        except ValueError:
+                            pass
+                    if vol.tag.endswith("freeSpace"):
+                        try:
+                            used_sum += total_sum - int(vol.text or 0)
+                        except ValueError:
+                            pass
+                if total_sum > 0:
+                    storage_total = total_sum * 1024 * 1024  # MiB → bytes
+                    storage_used = used_sum * 1024 * 1024
+                    storage_free = storage_total - storage_used
+            except Exception:
+                pass
+
+            # Oldest recording — search for earliest clip to compute retention days
+            retention_days: int | None = None
+            try:
+                import json as _json
+                from datetime import datetime, timezone
+
+                body = _json.dumps({
+                    "CMSearchDescription": {
+                        "searchID": "retention-probe",
+                        "trackList": [{"trackID": "101"}],
+                        "timeSpanList": [{
+                            "timeSpan": {
+                                "startTime": "2000-01-01T00:00:00Z",
+                                "endTime": "2099-01-01T00:00:00Z",
+                            }
+                        }],
+                        "maxResults": 1,
+                        "searchResultPostion": 0,
+                        "metadataList": [{"metadataDescriptor": "recordType.AllRecords"}],
+                    }
+                })
+                r_srch = await self._client.post(
+                    f"{self.host}/ISAPI/ContentMgmt/search",
+                    content=body,
+                    headers={"Content-Type": "application/json"},
+                )
+                if r_srch.status_code == 200:
+                    data = r_srch.json()
+                    items = (
+                        data.get("CMSearchResult", {})
+                        .get("matchList", {})
+                        .get("searchMatchItem", [])
+                    )
+                    if items:
+                        start_str = (
+                            items[0]
+                            .get("timeSpanList", {})
+                            .get("timeSpan", {})
+                            .get("startTime", "")
+                        )
+                        if start_str:
+                            oldest = datetime.fromisoformat(
+                                start_str.replace("Z", "+00:00")
+                            )
+                            now = datetime.now(timezone.utc)
+                            retention_days = max(0, (now - oldest).days)
             except Exception:
                 pass
 
@@ -387,6 +455,10 @@ class HikvisionAdapter(BaseAdapter):
                 version=firmware or None,
                 camera_count=len(cameras),
                 uptime_seconds=uptime,
+                storage_used_bytes=storage_used,
+                storage_total_bytes=storage_total,
+                storage_free_bytes=storage_free,
+                retention_days=retention_days,
                 metadata={
                     "model": model,
                     "firmware": firmware,
